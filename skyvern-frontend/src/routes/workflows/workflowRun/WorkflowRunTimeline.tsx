@@ -1,4 +1,3 @@
-import { statusIsAFailureType } from "@/routes/tasks/types";
 import { formatCodeBlockErrorCode } from "./codeBlockFailure";
 import { ScrollArea, ScrollAreaViewport } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -26,11 +25,6 @@ import { DotFilledIcon } from "@radix-ui/react-icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useWorkflowRunWithWorkflowQuery } from "../hooks/useWorkflowRunWithWorkflowQuery";
 import { useWorkflowRunTimelineQuery } from "../hooks/useWorkflowRunTimelineQuery";
-import {
-  TimelineAutoRevealContext,
-  TimelineRevealSelectionContext,
-  latestStartedBlockId,
-} from "./timelineRevealContext";
 import {
   countActionsInTimeline,
   countCompletedTopLevelBlocks,
@@ -79,12 +73,6 @@ type Props = {
   // search) above this list, so neither the label row nor the counts row
   // renders. Legacy keeps both — they are that page's only timeline title bar.
   hideHeader?: boolean;
-  // Whether a nested selection opens the rows above it. False while the
-  // selection was made automatically, so only the timeline's auto-revealed rows open.
-  revealActiveItem?: boolean;
-  // The block the caller shows as the run's failure, whether or not the view
-  // landed on it; without one the most recently started block stands in.
-  stoppedBlockId?: string | null;
   onLiveStreamSelected: () => void;
   onActionItemSelected: (item: ActionItem) => void;
   onBlockItemSelected: (item: WorkflowRunBlock) => void;
@@ -177,8 +165,6 @@ function WorkflowRunTimeline({
   workflowRunId,
   hideBorder = false,
   hideHeader = false,
-  revealActiveItem = true,
-  stoppedBlockId = null,
   onLiveStreamSelected,
   onActionItemSelected,
   onBlockItemSelected,
@@ -279,17 +265,6 @@ function WorkflowRunTimeline({
   const workflowRunIsFinalized = workflowRun
     ? runIsLogicallyFinal(workflowRun)
     : false;
-  const runStoppedOnABlock =
-    workflowRunIsFinalized &&
-    !!workflowRun?.status &&
-    statusIsAFailureType({ status: workflowRun.status });
-  const autoRevealBlockId = useMemo(
-    () =>
-      runStoppedOnABlock
-        ? (stoppedBlockId ?? latestStartedBlockId(currentTimeline))
-        : null,
-    [runStoppedOnABlock, stoppedBlockId, currentTimeline],
-  );
   const definedBlocks = useMemo(
     () => workflowRun?.workflow?.workflow_definition?.blocks ?? [],
     [workflowRun?.workflow?.workflow_definition?.blocks],
@@ -458,148 +433,141 @@ function WorkflowRunTimeline({
   };
 
   return (
-    <TimelineRevealSelectionContext.Provider value={revealActiveItem}>
-      <TimelineAutoRevealContext.Provider value={autoRevealBlockId}>
-        <div
-          className={cn(
-            "flex h-full min-w-0 flex-col overflow-hidden",
-            !hideBorder &&
-              "rounded-md border border-border bg-slate-elevation1",
-          )}
-        >
-          {hideHeader ? null : (
-            <>
-              <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-xs">
-                <span className="shrink-0 font-medium text-foreground dark:text-slate-200">
-                  Timeline
-                </span>
-                <div className="min-w-0 flex-1" />
-                {workflowRunIsExecuting && (
-                  <button
-                    type="button"
-                    onClick={onLiveStreamSelected}
-                    aria-pressed={activeItem === "stream"}
-                    aria-label="Jump to the live stream of the running workflow"
-                    className={cn(
-                      "ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-destructive/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-destructive ring-1 ring-transparent transition-all hover:bg-destructive/25",
-                      activeItem === "stream" &&
-                        "bg-destructive/25 ring-destructive/40",
-                    )}
-                  >
-                    <DotFilledIcon className="size-3 animate-pulse" />
-                    <span>Live</span>
-                  </button>
+    <div
+      className={cn(
+        "flex h-full min-w-0 flex-col overflow-hidden",
+        !hideBorder && "rounded-md border border-border bg-slate-elevation1",
+      )}
+    >
+      {hideHeader ? null : (
+        <>
+          <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-xs">
+            <span className="shrink-0 font-medium text-foreground dark:text-slate-200">
+              Timeline
+            </span>
+            <div className="min-w-0 flex-1" />
+            {workflowRunIsExecuting && (
+              <button
+                type="button"
+                onClick={onLiveStreamSelected}
+                aria-pressed={activeItem === "stream"}
+                aria-label="Jump to the live stream of the running workflow"
+                className={cn(
+                  "ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded bg-destructive/15 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-destructive ring-1 ring-transparent transition-all hover:bg-destructive/25",
+                  activeItem === "stream" &&
+                    "bg-destructive/25 ring-destructive/40",
                 )}
-              </div>
-              {/* The run's counts sit on their own full-width row rather than in the
+              >
+                <DotFilledIcon className="size-3 animate-pulse" />
+                <span>Live</span>
+              </button>
+            )}
+          </div>
+          {/* The run's counts sit on their own full-width row rather than in the
           header, so they are free to reflow to a second line. Crammed into the
           fixed-height header they broke *inside* each value in a narrow pane —
           "· 0/2 / blocks" — and the last one still clipped off the edge. */}
-              <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs">
-                <TimelineRunCounts
-                  workflowRun={workflowRun}
-                  timeline={currentTimeline}
-                />
-              </div>
-            </>
-          )}
-          <ScrollArea className="min-h-0 flex-1">
-            <ScrollAreaViewport className="h-full max-h-full [&>div]:!block [&>div]:!overflow-x-hidden">
-              <div className="p-2">
-                {!showAttemptGroups &&
-                  workflowRunIsExecuting &&
-                  workflowRunTimeline.length === 0 && (
-                    <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                      Formulating actions...
-                    </div>
-                  )}
-                {!showAttemptGroups &&
-                  workflowRunIsFinalized &&
-                  workflowRunTimeline.length === 0 && (
-                    <div>Workflow timeline is empty</div>
-                  )}
-                {showAttemptGroups
-                  ? groups.map((group) => {
-                      const status =
-                        group.summary?.status ??
-                        (group.isCurrent ? workflowRun.status : null);
-                      return (
-                        <Collapsible
-                          key={group.attemptNumber}
-                          open={
-                            expansion.overrides.get(group.attemptNumber) ??
-                            (group.isCurrent ||
-                              group.attemptNumber === activeAttempt)
+          <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs">
+            <TimelineRunCounts
+              workflowRun={workflowRun}
+              timeline={currentTimeline}
+            />
+          </div>
+        </>
+      )}
+      <ScrollArea className="min-h-0 flex-1">
+        <ScrollAreaViewport className="h-full max-h-full [&>div]:!block [&>div]:!overflow-x-hidden">
+          <div className="p-2">
+            {!showAttemptGroups &&
+              workflowRunIsExecuting &&
+              workflowRunTimeline.length === 0 && (
+                <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+                  Formulating actions...
+                </div>
+              )}
+            {!showAttemptGroups &&
+              workflowRunIsFinalized &&
+              workflowRunTimeline.length === 0 && (
+                <div>Workflow timeline is empty</div>
+              )}
+            {showAttemptGroups
+              ? groups.map((group) => {
+                  const status =
+                    group.summary?.status ??
+                    (group.isCurrent ? workflowRun.status : null);
+                  return (
+                    <Collapsible
+                      key={group.attemptNumber}
+                      open={
+                        expansion.overrides.get(group.attemptNumber) ??
+                        (group.isCurrent ||
+                          group.attemptNumber === activeAttempt)
+                      }
+                      onOpenChange={(open) =>
+                        setExpansion((previous) => {
+                          const overrides = new Map(previous.overrides);
+                          overrides.set(group.attemptNumber, open);
+                          return { ...previous, overrides };
+                        })
+                      }
+                    >
+                      <CollapsibleTrigger className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
+                        <StatusDot
+                          status={status}
+                          isFinalized={
+                            !group.isCurrent || workflowRunIsFinalized
                           }
-                          onOpenChange={(open) =>
-                            setExpansion((previous) => {
-                              const overrides = new Map(previous.overrides);
-                              overrides.set(group.attemptNumber, open);
-                              return { ...previous, overrides };
-                            })
-                          }
-                        >
-                          <CollapsibleTrigger className="flex w-full items-center gap-2 rounded px-2 py-2 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring">
-                            <StatusDot
-                              status={status}
-                              isFinalized={
-                                !group.isCurrent || workflowRunIsFinalized
-                              }
-                            />
-                            <span className="font-medium">
-                              Attempt {group.attemptNumber}
-                            </span>
-                            {status ? (
-                              <span>{status.replace("_", " ")}</span>
-                            ) : null}
-                            {group.isCurrent &&
-                            runIsRetryWaiting(workflowRun) ? (
-                              <span>Retry pending</span>
-                            ) : null}
-                            {group.summary?.error_codes[0] ? (
-                              <span>
-                                {formatCodeBlockErrorCode(
-                                  group.summary.error_codes[0],
-                                )}
-                              </span>
-                            ) : null}
-                            {group.summary?.started_at ? (
-                              <span className="ml-auto tabular-nums text-muted-foreground">
-                                {formatElapsed(
-                                  group.summary.started_at,
-                                  group.summary.finished_at,
-                                )}
-                              </span>
-                            ) : null}
-                          </CollapsibleTrigger>
-                          <CollapsibleContent>
-                            {group.items.length === 0 &&
-                              (group.isCurrent && workflowRunIsExecuting ? (
-                                <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
-                                  Formulating actions...
-                                </div>
-                              ) : (
-                                <div>Workflow timeline is empty</div>
-                              ))}
-                            {flattenTimelineChronologically(group.items).map(
-                              (item) =>
-                                renderTimelineItem(item, group.blockOrder),
+                        />
+                        <span className="font-medium">
+                          Attempt {group.attemptNumber}
+                        </span>
+                        {status ? (
+                          <span>{status.replace("_", " ")}</span>
+                        ) : null}
+                        {group.isCurrent && runIsRetryWaiting(workflowRun) ? (
+                          <span>Retry pending</span>
+                        ) : null}
+                        {group.summary?.error_codes[0] ? (
+                          <span>
+                            {formatCodeBlockErrorCode(
+                              group.summary.error_codes[0],
                             )}
-                            {group.isCurrent ? unexecutedRows : null}
-                          </CollapsibleContent>
-                        </Collapsible>
-                      );
-                    })
-                  : displayTimeline.map((item) =>
-                      renderTimelineItem(item, groups[0]?.blockOrder),
-                    )}
-                {!showAttemptGroups ? unexecutedRows : null}
-              </div>
-            </ScrollAreaViewport>
-          </ScrollArea>
-        </div>
-      </TimelineAutoRevealContext.Provider>
-    </TimelineRevealSelectionContext.Provider>
+                          </span>
+                        ) : null}
+                        {group.summary?.started_at ? (
+                          <span className="ml-auto tabular-nums text-muted-foreground">
+                            {formatElapsed(
+                              group.summary.started_at,
+                              group.summary.finished_at,
+                            )}
+                          </span>
+                        ) : null}
+                      </CollapsibleTrigger>
+                      <CollapsibleContent>
+                        {group.items.length === 0 &&
+                          (group.isCurrent && workflowRunIsExecuting ? (
+                            <div className="flex items-center justify-center py-8 text-sm text-muted-foreground">
+                              Formulating actions...
+                            </div>
+                          ) : (
+                            <div>Workflow timeline is empty</div>
+                          ))}
+                        {flattenTimelineChronologically(group.items).map(
+                          (item) => renderTimelineItem(item, group.blockOrder),
+                        )}
+                        {group.isCurrent ? unexecutedRows : null}
+                      </CollapsibleContent>
+                    </Collapsible>
+                  );
+                })
+              : displayTimeline.map((item) =>
+                  renderTimelineItem(item, groups[0]?.blockOrder),
+                )}
+            {!showAttemptGroups ? unexecutedRows : null}
+          </div>
+        </ScrollAreaViewport>
+      </ScrollArea>
+    </div>
   );
 }
 
